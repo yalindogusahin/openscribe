@@ -94,6 +94,33 @@ AudioDeviceID DeviceIDForUID(const std::string& uid) {
     return kAudioObjectUnknown;
 }
 
+// Some fragmented M4A streams (including Instagram DASH audio) are valid
+// AAC but cannot be opened by ExtAudioFile. Repack only on open failure so
+// local files, URL imports and old download caches all use the same repair.
+ExtAudioFileRef OpenAudioFile(NSURL* url) {
+    ExtAudioFileRef file = nullptr;
+    if (ExtAudioFileOpenURL((__bridge CFURLRef)url, &file) == noErr) return file;
+    if (![url.pathExtension.lowercaseString isEqualToString:@"m4a"]) return nullptr;
+
+    NSURL* bin = [NSBundle.mainBundle URLForResource:@"ffmpeg" withExtension:nil
+                                        subdirectory:@"bin"];
+    if (!bin) return nullptr;
+    NSURL* temp = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
+        URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"m4a"]];
+    NSTask* task = [NSTask new];
+    task.executableURL = bin;
+    task.arguments = @[@"-nostdin", @"-loglevel", @"error", @"-xerror", @"-i", url.path,
+                       @"-map", @"0:a:0", @"-c:a", @"copy", @"-movflags", @"+faststart", temp.path];
+    if (![task launchAndReturnError:nil]) return nullptr;
+    [task waitUntilExit];
+    if (task.terminationStatus == 0) {
+        if (ExtAudioFileOpenURL((__bridge CFURLRef)temp, &file) != noErr) file = nullptr;
+    }
+    // The open file descriptor stays valid after unlinking on macOS.
+    [NSFileManager.defaultManager removeItemAtURL:temp error:nil];
+    return file;
+}
+
 // Decode a single audio file into an interleaved stereo float32 buffer at
 // the given sample rate. On success, fills `out` and sets `framesOut` to
 // the actual number of frames read. Returns false if the file can't be
@@ -105,8 +132,8 @@ bool DecodeFileToStereoFloat(const std::string& path,
     NSString* nsPath = [NSString stringWithUTF8String:path.c_str()];
     NSURL* url = [NSURL fileURLWithPath:nsPath];
 
-    ExtAudioFileRef file = nullptr;
-    if (ExtAudioFileOpenURL((__bridge CFURLRef)url, &file) != noErr) return false;
+    ExtAudioFileRef file = OpenAudioFile(url);
+    if (!file) return false;
 
     AudioStreamBasicDescription clientFmt = {};
     clientFmt.mSampleRate = sampleRate;
@@ -125,34 +152,25 @@ bool DecodeFileToStereoFloat(const std::string& path,
         return false;
     }
 
-    SInt64 totalFrames = 0;
-    UInt32 propSize = sizeof(totalFrames);
-    if (ExtAudioFileGetProperty(file,
-                                kExtAudioFileProperty_FileLengthFrames,
-                                &propSize, &totalFrames) != noErr) {
-        ExtAudioFileDispose(file);
-        return false;
+    // FileLengthFrames is in source frames. With a different client sample
+    // rate, only reading to EOF gives the complete converted stream.
+    constexpr UInt32 chunkFrames = 16384;
+    std::vector<float> chunk(chunkFrames * kChannels);
+    out.clear();
+    for (;;) {
+        AudioBufferList buffers = {};
+        buffers.mNumberBuffers = 1;
+        buffers.mBuffers[0] = {kChannels, chunkFrames * clientFmt.mBytesPerFrame, chunk.data()};
+        UInt32 frames = chunkFrames;
+        if (ExtAudioFileRead(file, &frames, &buffers) != noErr) {
+            ExtAudioFileDispose(file);
+            return false;
+        }
+        if (!frames) break;
+        out.insert(out.end(), chunk.begin(), chunk.begin() + frames * kChannels);
     }
-
-    out.assign(static_cast<size_t>(totalFrames) * kChannels, 0.0f);
-
-    AudioBufferList bufList = {};
-    bufList.mNumberBuffers = 1;
-    bufList.mBuffers[0].mNumberChannels = kChannels;
-    bufList.mBuffers[0].mDataByteSize =
-        static_cast<UInt32>(out.size() * sizeof(float));
-    bufList.mBuffers[0].mData = out.data();
-
-    UInt32 frames = static_cast<UInt32>(totalFrames);
-    if (ExtAudioFileRead(file, &frames, &bufList) != noErr) {
-        ExtAudioFileDispose(file);
-        return false;
-    }
-
     ExtAudioFileDispose(file);
-    framesOut = static_cast<int64_t>(frames);
-    // Trim if the file actually had fewer frames than reported.
-    out.resize(static_cast<size_t>(framesOut) * kChannels);
+    framesOut = out.size() / kChannels;
     return true;
 }
 }
