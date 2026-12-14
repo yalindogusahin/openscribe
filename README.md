@@ -9,6 +9,7 @@ A free, open-source music transcription tool for macOS — built as an alternati
 
 ## Features
 
+- **Show video** opens a small, muted preview beside the waveform for imported media links. It follows playback, seeking, loops, and speed changes. The first click downloads the preview.
 - **Audio to MIDI** — `Analyze → Transcribe Track to MIDI…` (⇧⌘M) transcribes the loaded track with Spotify Basic Pitch and overlays detected notes on its waveform. Separated stems also offer “Transcribe to MIDI…” in their context menu. Pitched instruments work best; dense mixes and percussion may produce inaccurate notes.
 - **Waveform visualizer** — see the full audio waveform at a glance
 - **Mouse-driven loop selection** — drag to select any region, press Escape to clear

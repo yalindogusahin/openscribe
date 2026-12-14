@@ -9,6 +9,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0")
 set(SOURCES
     src/main.mm
     src/AppDelegate.mm
+    src/VideoPreview.mm
     src/MainWindow.mm
     src/IRealLibrary.mm
 )
@@ -29,6 +30,7 @@ target_link_libraries(OpenScribeNative PRIVATE
     "-framework UniformTypeIdentifiers"
     "-framework AudioToolbox"
     "-framework CoreAudio"
+    "-framework CoreMedia"
     "-framework AVFoundation"
     "-framework AudioUnit"
     "-framework Metal"

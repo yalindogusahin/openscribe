@@ -64,11 +64,11 @@ stderr and a non-zero exit code.
 | `--url`/`-u`     | required                                           | YouTube watch / shorts / youtu.be URL |
 | `--output-dir`/`-o` | required                                        | dir for `<id>.<ext>` + manifest.json |
 | `--format`       | `bestaudio[ext=m4a]/bestaudio[acodec=aac]/bestaudio` | yt-dlp format selector             |
+| `--video-preview` | off | Fetch a silent H.264 preview into its own output directory |
 
 ## ffmpeg
 
-We deliberately avoid yt-dlp's post-processors: the default format selector
-prefers an m4a/AAC stream that AVFoundation can play natively, so no
-re-encoding step is needed and the helper has no `ffmpeg` dependency. Videos
-that don't expose an m4a stream fall back to whatever `bestaudio` resolves
-to (often webm/opus); macOS 13+ AVFoundation handles those too.
+Audio imports use yt-dlp’s audio format selector. Video preview requests use the bundled
+`Resources/bin/ffmpeg` (or `ffmpeg` on PATH for development) to write a seekable
+H.264 file with a maximum dimension of 640 pixels. The app stores the video and its
+manifest under the audio download’s `preview/` subdirectory.

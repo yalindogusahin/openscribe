@@ -6,6 +6,7 @@
 static NSString* const kPrefCookiesBrowser = @"openscribe.cookiesBrowser";
 
 @implementation MediaDownloader {
+    BOOL _videoPreview;
     NSTask*  _task;
     NSPipe*  _stdoutPipe;
     NSPipe*  _stderrPipe;
@@ -23,6 +24,11 @@ static NSString* const kPrefCookiesBrowser = @"openscribe.cookiesBrowser";
         _stdoutTail = [NSMutableString string];
         _stderrTail = [NSMutableString string];
     }
+    return self;
+}
+
+- (instancetype)initForVideoPreview {
+    if ((self = [self init])) _videoPreview = YES;
     return self;
 }
 
@@ -99,8 +105,22 @@ static NSString* const kPrefCookiesBrowser = @"openscribe.cookiesBrowser";
     return [[self cacheRoot] stringByAppendingPathComponent:hash];
 }
 
-- (NSDictionary*)manifestForURL:(NSString*)url {
++ (NSString*)sourceURLForCachedAudio:(NSString*)path {
+    NSString* dir = path.stringByDeletingLastPathComponent;
+    if (![dir.stringByDeletingLastPathComponent isEqual:[self cacheRoot]]) return nil;
+    NSDictionary* manifest = [self manifestInDirectory:dir];
+    NSString* url = manifest[@"url"];
+    if (![url isKindOfClass:NSString.class] || ![manifest[@"filepath"] isEqual:path] ||
+        ![[self cacheDirForURL:url] isEqual:dir]) return nil;
+    return url;
+}
+
+- (NSString*)outputDirForURL:(NSString*)url {
     NSString* dir = [[self class] cacheDirForURL:url];
+    return _videoPreview ? [dir stringByAppendingPathComponent:@"preview"] : dir;
+}
+
++ (NSDictionary*)manifestInDirectory:(NSString*)dir {
     NSString* manifest = [dir stringByAppendingPathComponent:@"manifest.json"];
     NSData* data = [NSData dataWithContentsOfFile:manifest];
     if (!data) return nil;
@@ -110,7 +130,7 @@ static NSString* const kPrefCookiesBrowser = @"openscribe.cookiesBrowser";
 }
 
 - (NSString*)cachedPathForURL:(NSString*)url {
-    NSDictionary* m = [self manifestForURL:url];
+    NSDictionary* m = [[self class] manifestInDirectory:[self outputDirForURL:url]];
     NSString* p = m[@"filepath"];
     if (![p isKindOfClass:NSString.class]) return nil;
     if (![NSFileManager.defaultManager fileExistsAtPath:p]) return nil;
@@ -118,7 +138,7 @@ static NSString* const kPrefCookiesBrowser = @"openscribe.cookiesBrowser";
 }
 
 - (NSString*)cachedTitleForURL:(NSString*)url {
-    NSDictionary* m = [self manifestForURL:url];
+    NSDictionary* m = [[self class] manifestInDirectory:[self outputDirForURL:url]];
     NSString* t = m[@"title"];
     return [t isKindOfClass:NSString.class] ? t : nil;
 }
@@ -154,7 +174,7 @@ static NSString* const kPrefCookiesBrowser = @"openscribe.cookiesBrowser";
         return;
     }
 
-    NSString* outDir = [[self class] cacheDirForURL:trimmed];
+    NSString* outDir = [self outputDirForURL:trimmed];
     [NSFileManager.defaultManager createDirectoryAtPath:outDir
                             withIntermediateDirectories:YES
                                              attributes:nil error:nil];
@@ -175,6 +195,7 @@ static NSString* const kPrefCookiesBrowser = @"openscribe.cookiesBrowser";
     NSMutableArray<NSString*>* taskArgs = [@[ script,
                          @"--url", trimmed,
                          @"--output-dir", outDir ] mutableCopy];
+    if (_videoPreview) [taskArgs addObject:@"--video-preview"];
     NSString* cookiesBrowser = [[NSUserDefaults standardUserDefaults]
         stringForKey:kPrefCookiesBrowser];
     if (cookiesBrowser.length) {
@@ -291,7 +312,7 @@ static NSString* const kPrefCookiesBrowser = @"openscribe.cookiesBrowser";
 
     int status = t.terminationStatus;
     NSTaskTerminationReason reason = t.terminationReason;
-    NSString* path = [_runningPath copy];
+    NSString* path = _videoPreview ? [self cachedPathForURL:_runningURL] : [_runningPath copy];
     NSString* title = [_runningTitle copy];
     NSString* tail = [_stderrTail copy];
     _task = nil;

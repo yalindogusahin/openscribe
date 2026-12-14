@@ -24,7 +24,11 @@ import argparse
 import json
 import os
 import re
+import shutil
+import signal
+import subprocess
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -94,6 +98,8 @@ def main() -> int:
     ap.add_argument("--cookies-from-browser", default=None,
                     help="Browser to read cookies from (safari, chrome, firefox, "
                          "brave, edge, ...) — needed for login-gated Instagram posts")
+    ap.add_argument("--video-preview", action="store_true",
+                    help="Prepare a small silent video for the waveform preview")
     args = ap.parse_args()
 
     url = args.url.strip()
@@ -103,6 +109,19 @@ def main() -> int:
     out_dir = Path(args.output_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    if args.video_preview:
+        # NSTask.terminate() sends SIGTERM when the pane closes. Unwind the
+        # staging directory and the FFmpeg subprocess just like Ctrl-C.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        try:
+            with tempfile.TemporaryDirectory(dir=out_dir, prefix=".video-") as staging:
+                return download(args, url, out_dir, Path(staging))
+        except KeyboardInterrupt:
+            return 130
+    return download(args, url, out_dir, out_dir)
+
+
+def download(args, url: str, out_dir: Path, staging: Path) -> int:
     try:
         from yt_dlp import YoutubeDL
         from yt_dlp.utils import DownloadError
@@ -123,8 +142,9 @@ def main() -> int:
         def error(self, msg): info(f"yt-dlp: {msg}")
 
     ydl_opts = {
-        "format": args.format,
-        "outtmpl": str(out_dir / "%(id)s.%(ext)s"),
+        "format": ("bestvideo[ext=mp4][height<=720]/best[ext=mp4][height<=720]/"
+                   "worst[ext=mp4]/worstvideo" if args.video_preview else args.format),
+        "outtmpl": str(staging / "%(id)s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
@@ -145,7 +165,7 @@ def main() -> int:
 
     try:
         with YoutubeDL(ydl_opts) as ydl:
-            emit("stage: Downloading audio")
+            emit("stage: Downloading video" if args.video_preview else "stage: Downloading audio")
             metadata = ydl.extract_info(url, download=True)
     except DownloadError as e:
         # Common: geo-block, age gate, removed video, sign-in required.
@@ -179,21 +199,44 @@ def main() -> int:
         vid = metadata.get("id")
         ext = metadata.get("ext")
         if vid and ext:
-            final_path = str(out_dir / f"{vid}.{ext}")
+            final_path = str(staging / f"{vid}.{ext}")
 
     if not final_path or not Path(final_path).exists():
         fatal("Downloaded file not found on disk", 4)
+
+    if args.video_preview:
+        emit("stage: Preparing video")
+        ffmpeg = Path(__file__).resolve().parents[1] / "bin" / "ffmpeg"
+        executable = str(ffmpeg) if ffmpeg.is_file() else shutil.which("ffmpeg")
+        if not executable:
+            fatal("FFmpeg is required for video previews", 4)
+        # Instagram can provide VP9 DASH or a full video with audio. Produce
+        # one small seekable H.264 track that AVPlayer can play on macOS 13.
+        ready = staging / "preview-ready.mp4"
+        result = subprocess.run([
+            executable, "-nostdin", "-v", "error", "-xerror", "-i", final_path,
+            "-map", "0:v:0", "-an", "-vf",
+            "scale=w='min(640,iw)':h='min(640,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-g", "30", "-movflags", "+faststart", str(ready),
+        ], capture_output=True, text=True)
+        if result.returncode:
+            fatal("Could not prepare video: " + result.stderr.strip(), 4)
+        final_path = str(out_dir / "preview.mp4")
+        os.replace(ready, final_path)
 
     # One-line manifest the parent can persist for cache validation.
     manifest = {
         "url": url,
         "title": title,
         "id": metadata.get("id"),
-        "ext": metadata.get("ext"),
+        "ext": Path(final_path).suffix[1:],
         "duration": metadata.get("duration"),
         "filepath": final_path,
     }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    with tempfile.NamedTemporaryFile(mode="w", dir=out_dir, delete=False) as f:
+        json.dump(manifest, f, indent=2)
+    os.replace(f.name, out_dir / "manifest.json")
 
     emit(f"title: {title}")
     emit(f"path: {final_path}")

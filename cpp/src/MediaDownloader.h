@@ -27,6 +27,9 @@
 @property (nonatomic, readonly, copy) NSString* helperDir;
 
 - (instancetype)init;
+- (instancetype)initForVideoPreview;
+// Resolve the original link only for an audio file in the managed URL cache.
++ (NSString*)sourceURLForCachedAudio:(NSString*)path;
 
 // Returns the cached audio file path for url, or nil if no usable cache.
 - (NSString*)cachedPathForURL:(NSString*)url;

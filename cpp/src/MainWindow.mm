@@ -1,3 +1,4 @@
+#import "VideoPreview.h"
 #import "MainWindow.h"
 #import "IRealLibrary.h"
 #import "WaveformView.h"
@@ -174,6 +175,9 @@
 @property (nonatomic, strong) NSTextField* scoreTitle;
 @property (nonatomic, strong) NSButton* scoreButton;
 @property (nonatomic, copy) NSString* scoreAudioPath;
+@property (nonatomic, strong) VideoPreview* videoPreview;
+@property (nonatomic, strong) NSButton* videoButton;
+@property (nonatomic, copy) NSString* videoSource;
 @property (nonatomic, strong, readwrite) WaveformView* waveformView;
 @property (nonatomic, strong, readwrite) NSView* stemSidebar;
 @property (nonatomic, strong, readwrite) NSTextField* timeLabel;
@@ -539,6 +543,16 @@ static NSButton* makeIconButton(NSRect frame, NSString* symbol, CGFloat pointSiz
     self.scoreButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
     [self.contentView addSubview:self.scoreButton];
 
+    self.videoButton = makeIconButton(
+        NSMakeRect(margin + 4 * (iconSize + 8), transportY + (transportRowH - iconSize)/2,
+                   iconSize, iconSize), @"video", 16);
+    self.videoButton.toolTip = @"Show video";
+    [self.videoButton setAccessibilityLabel:@"Show video"];
+    self.videoButton.target = self;
+    self.videoButton.action = @selector(toggleVideoPreview:);
+    self.videoButton.hidden = YES;
+    [self.contentView addSubview:self.videoButton];
+
     // Waveform fills everything above the transport row.
     CGFloat waveBottom = transportY + transportRowH + gap;
     CGFloat waveTotalW = bounds.size.width - 2 * margin;
@@ -634,6 +648,8 @@ static NSButton* makeIconButton(NSRect frame, NSString* symbol, CGFloat pointSiz
     NSRect loopFrame = self.loopBadge.frame;
     loopFrame.origin.y += 64;
     self.loopBadge.frame = loopFrame;
+    self.videoPreview = [[VideoPreview alloc] initWithFrame:NSZeroRect];
+    [self.contentView addSubview:self.videoPreview];
     [self buildScorePanel];
     return self;
 }
@@ -733,12 +749,48 @@ static NSButton* makeIconButton(NSRect frame, NSString* symbol, CGFloat pointSiz
         self.scoreDivider.frame = NSMakeRect(right - width - 12, wave.origin.y, 12, wave.size.height);
         wave.size.width = right - width - 12 - wave.origin.x;
     }
+    if (!self.videoPreview.hidden) {
+        CGFloat width = MIN(200, MAX(100, wave.size.width - 220));
+        CGFloat height = MIN(wave.size.height, width * 1.35);
+        self.videoPreview.frame = NSMakeRect(NSMaxX(wave)-width, NSMaxY(wave)-height, width, height);
+        wave.size.width -= width + 8;
+    }
     self.waveformView.frame = wave;
     self.scoreDivider.hidden = self.scorePanel.hidden;
     NSRect hint = self.dropHintContainer.frame;
     hint.origin.x = NSMidX(wave) - hint.size.width / 2;
     self.dropHintContainer.frame = hint;
     [self invalidateCursorRectsForView:self.scoreDivider];
+}
+
+- (void)setVideoPreviewSource:(NSString*)url {
+    [self.videoPreview closePreview];
+    self.videoSource = url;
+    self.videoButton.hidden = !url.length;
+    [self updateVideoButton];
+    [self layoutScorePanel];
+}
+
+- (void)updateVideoButton {
+    BOOL hidden = self.videoPreview.hidden;
+    self.videoButton.toolTip = hidden ? @"Show video" : @"Hide video";
+    [self.videoButton setAccessibilityLabel:self.videoButton.toolTip];
+    self.videoButton.contentTintColor = hidden ? NSColor.labelColor : NSColor.controlAccentColor;
+}
+
+- (void)toggleVideoPreview:(id)sender {
+    (void)sender;
+    if (self.videoPreview.hidden && self.videoSource.length)
+        [self.videoPreview showURL:self.videoSource];
+    else
+        [self.videoPreview closePreview];
+    [self updateVideoButton];
+    [self layoutScorePanel];
+    [self makeFirstResponder:self.waveformView];
+}
+
+- (void)syncVideoPreview:(AudioEngine*)engine {
+    [self.videoPreview syncWithEngine:engine];
 }
 
 - (void)scoreWindowResized:(NSNotification*)notification {

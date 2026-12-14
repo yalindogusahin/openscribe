@@ -24,6 +24,7 @@ clang++ -std=c++20 -fobjc-arc \
     -framework UniformTypeIdentifiers \
     -framework AudioToolbox \
     -framework CoreAudio \
+    -framework CoreMedia \
     -framework AVFoundation \
     -framework AudioUnit \
     -framework Metal \
@@ -32,6 +33,7 @@ clang++ -std=c++20 -fobjc-arc \
     -Isrc \
     src/main.mm \
     src/AppDelegate.mm \
+    src/VideoPreview.mm \
     src/MainWindow.mm \
     src/IRealLibrary.mm \
     src/AudioEngine.mm \
