@@ -62,5 +62,8 @@ class AudioEngine;
 - (void)showIRealLibrary:(id)sender;
 - (void)setSheetMusicAudioPath:(NSString*)path;
 
+- (void)setVideoPreviewSource:(NSString*)url;
+- (void)syncVideoPreview:(AudioEngine*)engine;
+
 - (void)updatePlayPauseButton:(BOOL)playing;
 @end

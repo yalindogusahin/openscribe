@@ -423,6 +423,7 @@ static void updateStemToggleButtonAppearance(NSButton* b, BOOL on, BOOL isMute) 
 
 - (void)updateTimeLabel {
     if (!_engine) return;
+    [self.mainWindow syncVideoPreview:_engine.get()];
     NSString* now = [self formatSeconds:_engine->currentTime()];
     NSString* dur = [self formatSeconds:_engine->duration()];
     self.mainWindow.timeLabel.stringValue =
@@ -532,6 +533,7 @@ static void updateStemToggleButtonAppearance(NSButton* b, BOOL on, BOOL isMute) 
     // path reads engine state on a separate thread.
     MainWindow* win = self.mainWindow;
     if (win && win.waveformView) {
+        [win setVideoPreviewSource:nil];
         win.waveformView.paused = YES;
     }
 
@@ -3471,6 +3473,7 @@ static double hzToSlider(double hz) {
     if (!path.length) return;
     if (self.currentFilePath) [self saveStateForPath:self.currentFilePath];
     if (_engine->load([path UTF8String])) {
+        [self.mainWindow setVideoPreviewSource:[MediaDownloader sourceURLForCachedAudio:path]];
         self.currentFilePath = path;
         [self addToRecentFiles:path];
         _bookmarks.clear();
