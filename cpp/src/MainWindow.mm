@@ -142,10 +142,12 @@
 }
 @end
 
-@interface OSScoreDivider : NSView
+@interface OSPaneDivider : NSView
 @property (nonatomic, copy) void (^dragHandler)(CGFloat delta);
 @end
-@implementation OSScoreDivider
+@implementation OSPaneDivider {
+    CGFloat _grabOffset;
+}
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.resizeLeftRightCursor]; }
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
@@ -153,21 +155,21 @@
     NSRectFill(NSMakeRect(NSMidX(self.bounds) - 1, NSMidY(self.bounds) - 22, 2, 44));
 }
 - (void)mouseDown:(NSEvent*)event {
-    CGFloat lastX = event.locationInWindow.x;
-    for (;;) {
-        NSEvent* next = [self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp];
-        if (!next || next.type == NSEventTypeLeftMouseUp) break;
-        CGFloat delta = next.locationInWindow.x - lastX;
-        lastX = next.locationInWindow.x;
-        if (self.dragHandler) self.dragHandler(delta);
-    }
+    _grabOffset = [self convertPoint:event.locationInWindow fromView:nil].x;
+}
+- (void)mouseDragged:(NSEvent*)event {
+    CGFloat pointerX = [self.superview convertPoint:event.locationInWindow fromView:nil].x;
+    CGFloat delta = pointerX - _grabOffset - NSMinX(self.frame);
+    if (self.dragHandler) self.dragHandler(delta);
 }
 @end
+
+static NSString* const kVideoWidthPreference = @"openscribe.videoPreviewWidth";
 
 @interface MainWindow ()
 @property (nonatomic, strong) IRealLibrary* irealLibrary;
 @property (nonatomic, strong) NSView* scorePanel;
-@property (nonatomic, strong) OSScoreDivider* scoreDivider;
+@property (nonatomic, strong) OSPaneDivider* scoreDivider;
 @property (nonatomic, strong) NSSlider* scoreZoomSlider;
 @property (nonatomic, strong) NSTextField* scoreZoomLabel;
 @property (nonatomic) CGFloat preferredScoreWidth;
@@ -176,6 +178,8 @@
 @property (nonatomic, strong) NSButton* scoreButton;
 @property (nonatomic, copy) NSString* scoreAudioPath;
 @property (nonatomic, strong) VideoPreview* videoPreview;
+@property (nonatomic, strong) OSPaneDivider* videoDivider;
+@property (nonatomic) CGFloat preferredVideoWidth;
 @property (nonatomic, strong) NSButton* videoButton;
 @property (nonatomic, copy) NSString* videoSource;
 @property (nonatomic, strong, readwrite) WaveformView* waveformView;
@@ -650,6 +654,23 @@ static NSButton* makeIconButton(NSRect frame, NSString* symbol, CGFloat pointSiz
     self.loopBadge.frame = loopFrame;
     self.videoPreview = [[VideoPreview alloc] initWithFrame:NSZeroRect];
     [self.contentView addSubview:self.videoPreview];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{kVideoWidthPreference: @200}];
+    self.preferredVideoWidth = [NSUserDefaults.standardUserDefaults doubleForKey:kVideoWidthPreference];
+    self.videoDivider = [[OSPaneDivider alloc] initWithFrame:NSZeroRect];
+    self.videoDivider.hidden = YES;
+    self.videoDivider.toolTip = @"Drag to resize video";
+    [self.videoDivider setAccessibilityLabel:@"Resize video preview"];
+    __weak MainWindow* weakWindow = self;
+    self.videoDivider.dragHandler = ^(CGFloat delta) {
+        MainWindow* window = weakWindow;
+        if (!window) return;
+        window.preferredVideoWidth = NSWidth(window.videoPreview.frame) - delta;
+        [window layoutScorePanel];
+        window.preferredVideoWidth = NSWidth(window.videoPreview.frame);
+        [NSUserDefaults.standardUserDefaults setDouble:window.preferredVideoWidth
+                                               forKey:kVideoWidthPreference];
+    };
+    [self.contentView addSubview:self.videoDivider];
     [self buildScorePanel];
     return self;
 }
@@ -706,7 +727,7 @@ static NSButton* makeIconButton(NSRect frame, NSString* symbol, CGFloat pointSiz
         name:PDFViewScaleChangedNotification object:self.scoreView];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scoreWindowResized:)
         name:NSWindowDidResizeNotification object:self];
-    self.scoreDivider = [[OSScoreDivider alloc] initWithFrame:NSZeroRect];
+    self.scoreDivider = [[OSPaneDivider alloc] initWithFrame:NSZeroRect];
     self.scoreDivider.hidden = YES;
     self.scoreDivider.toolTip = @"Drag to resize sheet music";
     [self.scoreDivider setAccessibilityLabel:@"Resize sheet music panel"];
@@ -750,13 +771,20 @@ static NSButton* makeIconButton(NSRect frame, NSString* symbol, CGFloat pointSiz
         wave.size.width = right - width - 12 - wave.origin.x;
     }
     if (!self.videoPreview.hidden) {
-        CGFloat width = MIN(200, MAX(100, wave.size.width - 220));
+        const CGFloat dividerWidth = 12;
+        CGFloat maxWidth = MAX(100, NSWidth(wave) - 200 - dividerWidth);
+        CGFloat width = MIN(MAX(100, self.preferredVideoWidth), maxWidth);
         CGFloat height = MIN(wave.size.height, width * 1.35);
         self.videoPreview.frame = NSMakeRect(NSMaxX(wave)-width, NSMaxY(wave)-height, width, height);
-        wave.size.width -= width + 8;
+        NSRect preview = self.videoPreview.frame;
+        self.videoDivider.frame = NSMakeRect(NSMinX(preview) - dividerWidth, NSMinY(preview),
+                                             dividerWidth, height);
+        wave.size.width -= width + dividerWidth;
     }
     self.waveformView.frame = wave;
     self.scoreDivider.hidden = self.scorePanel.hidden;
+    self.videoDivider.hidden = self.videoPreview.hidden;
+    [self invalidateCursorRectsForView:self.videoDivider];
     NSRect hint = self.dropHintContainer.frame;
     hint.origin.x = NSMidX(wave) - hint.size.width / 2;
     self.dropHintContainer.frame = hint;
